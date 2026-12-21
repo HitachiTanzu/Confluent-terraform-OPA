@@ -76,6 +76,20 @@ jobs:
         run: |
           terraform plan -input=false -out=tfplan
           terraform show -json tfplan > plan.json
+      
+      - name: Install OPA
+        run: |
+          VERSION=1.0.0
+          curl -L \
+            "https://openpolicyagent.org/downloads/v${VERSION}/opa_linux_amd64_static" \
+            -o opa
+          chmod +x opa
+          sudo mv opa /usr/local/bin/opa
+
+      - name: Run OPA unit tests
+        run: |
+          opa test -v policy/
+          opa test --coverage policy/
 
       - name: Install Conftest
         run: |

@@ -10,11 +10,11 @@ variable "confluent_cloud_api_secret" {
 
 variable "cloud" {
   default = "AWS"
-  type = string
+  type    = string
 }
 
 variable "region" {
-  type = string
+  type    = string
   default = "ap-south-1"
 }
 

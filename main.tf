@@ -9,48 +9,60 @@ resource "confluent_environment" "dev" {
 }
 
 # STEP 2: Create Basic Kafka cluster
-resource "confluent_kafka_cluster" "basic" {
-  display_name = "dev-basic-cluster"
+resource "confluent_kafka_cluster" "standard" {
+  display_name = "dev-standard-cluster"
 
   availability = "SINGLE_ZONE"
 
   cloud  = var.cloud
   region = var.region
 
-  basic {}
+  standard {}
 
   environment {
     id = confluent_environment.dev.id
   }
 }
 
-# STEP 3: Call the Kafka topics module
+#STEP 3: Call the Kafka topics module
+
 module "kafka_topics" {
   source = "./modules/kafka-topics"
 
-  kafka_cluster_id = confluent_kafka_cluster.basic.id
-  rest_endpoint    = confluent_kafka_cluster.basic.rest_endpoint
+  kafka_cluster_id = confluent_kafka_cluster.standard.id
+  rest_endpoint    = confluent_kafka_cluster.standard.rest_endpoint
 
   kafka_api_key    = var.kafka_api_key
   kafka_api_secret = var.kafka_api_secret
 
   topics = {
-    orders = {
+    "sandhya.payments.test" = {
       partitions   = 3
       retention_ms = "604800000"
     }
 
-    payments = {
-      partitions   = 2
-      retention_ms = "604800000"
-    }
+    # "payments.orders" = {
+    #   partitions   = 3
+    #   retention_ms = "604800000"
+    # }
 
-    customers = {
-      partitions   = 3
-      retention_ms = "86400000"
-    }
+    # "payments.refunds" = {
+    #   partitions   = 2
+    #   retention_ms = "604800000"
+    # }
+
+    # "payments.notifications" = {
+    #   partitions   = 2
+    #   retention_ms = "86400000"
+    # }
+
+    # customers = {
+    #   partitions   = 3
+    #   retention_ms = "86400000"
+    # }
   }
 }
+
 
 data "confluent_schema_registry_cluster" "dev" {
 

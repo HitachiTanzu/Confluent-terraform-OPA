@@ -2,40 +2,57 @@
 name: Confluent Terraform Pipeline
 
 on:
+  pull_request:
+    branches:
+      - main
+
+  push:
+    branches:
+      - main
+
   workflow_dispatch:
-    inputs:
-      action:
-        description: "Choose Terraform operation"
-        required: true
-        type: choice
-        options:
-          - deploy
-          - test-incompatible
-          - restore
-          - destroy
 
 permissions:
   contents: read
 
+concurrency:
+  group: confluent-terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: true
+
+  # Confluent credentials
+  TF_VAR_confluent_cloud_api_key: ${{ secrets.CONFLUENT_CLOUD_API_KEY }}
+  TF_VAR_confluent_cloud_api_secret: ${{ secrets.CONFLUENT_CLOUD_API_SECRET }}
+
+  TF_VAR_kafka_api_key: ${{ secrets.KAFKA_API_KEY }}
+  TF_VAR_kafka_api_secret: ${{ secrets.KAFKA_API_SECRET }}
+
+  TF_VAR_schema_registry_api_key: ${{ secrets.SCHEMA_REGISTRY_API_KEY }}
+  TF_VAR_schema_registry_api_secret: ${{ secrets.SCHEMA_REGISTRY_API_SECRET }}
+
+  TF_VAR_cloud: ${{ vars.CONFLUENT_CLOUD }}
+  TF_VAR_region: ${{ vars.CONFLUENT_REGION }}
+
+  # GitLab remote Terraform state
+  TF_HTTP_ADDRESS: https://gitlab.com/api/v4/projects/${{ secrets.GITLAB_PROJECT_ID }}/terraform/state/confluent-dev
+  TF_HTTP_LOCK_ADDRESS: https://gitlab.com/api/v4/projects/${{ secrets.GITLAB_PROJECT_ID }}/terraform/state/confluent-dev/lock
+  TF_HTTP_UNLOCK_ADDRESS: https://gitlab.com/api/v4/projects/${{ secrets.GITLAB_PROJECT_ID }}/terraform/state/confluent-dev/lock
+
+  TF_HTTP_LOCK_METHOD: POST
+  TF_HTTP_UNLOCK_METHOD: DELETE
+  TF_HTTP_USERNAME: ${{ secrets.GITLAB_STATE_USERNAME }}
+  TF_HTTP_PASSWORD: ${{ secrets.GITLAB_STATE_TOKEN }}
+  TF_HTTP_RETRY_WAIT_MIN: 5
+
 jobs:
+
+  # Shared PR validation and deployment job
   terraform:
-    name: Terraform ${{ inputs.action }}
+    name: Terraform plan and policy validation
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-
-    env:
-      TF_IN_AUTOMATION: true
-
-      TF_VAR_confluent_cloud_api_key: ${{ secrets.CONFLUENT_CLOUD_API_KEY }}
-      TF_VAR_confluent_cloud_api_secret: ${{ secrets.CONFLUENT_CLOUD_API_SECRET }}
-
-      TF_VAR_kafka_api_key: ${{ secrets.KAFKA_API_KEY }}
-      TF_VAR_kafka_api_secret: ${{ secrets.KAFKA_API_SECRET }}
-
-      TF_VAR_schema_registry_api_key: ${{ secrets.SCHEMA_REGISTRY_API_KEY }}
-      TF_VAR_schema_registry_api_secret: ${{ secrets.SCHEMA_REGISTRY_API_SECRET }}
-
-      TF_VAR_cloud: ${{ vars.CONFLUENT_CLOUD }}
-      TF_VAR_region: ${{ vars.CONFLUENT_REGION }}
 
     steps:
       - name: Checkout repository
@@ -50,52 +67,51 @@ jobs:
         run: terraform fmt -check -recursive
 
       - name: Terraform init
-        run: terraform init
+        run: terraform init -input=false
 
       - name: Terraform validate
         run: terraform validate
 
       - name: Terraform plan
-        if: inputs.action != 'destroy'
-        run: terraform plan -out=tfplan
-
-      - name: Deploy infrastructure
-        if: inputs.action == 'deploy'
-        run: terraform apply -auto-approve tfplan
-
-      - name: Test incompatible schema
-        if: inputs.action == 'test-incompatible'
-        shell: bash
         run: |
-          set +e
-          terraform apply -auto-approve tfplan
-          result=$?
-          set -e
+          terraform plan -input=false -out=tfplan
+          terraform show -json tfplan > plan.json
 
-          if [ "$result" -eq 0 ]; then
-            echo "ERROR: The incompatible schema was accepted."
-            exit 1
-          else
-            echo "Expected result: Schema Registry rejected the incompatible schema."
-          fi
-
-      - name: Verify restored configuration
-        if: inputs.action == 'restore'
+      - name: Install Conftest
         run: |
-          terraform plan -detailed-exitcode
-          result=$?
+          VERSION=0.56.0
+          curl -L "https://github.com/open-policy-agent/conftest/releases/download/v${VERSION}/conftest_${VERSION}_Linux_x86_64.tar.gz" -o conftest.tar.gz
+          tar xzf conftest.tar.gz
+          sudo mv conftest /usr/local/bin/conftest
 
-          if [ "$result" -eq 0 ]; then
-            echo "SUCCESS: No changes detected."
-          elif [ "$result" -eq 2 ]; then
-            echo "Changes are still pending. Check the plan."
-            exit 1
-          else
-            echo "Terraform plan failed."
-            exit 1
-          fi
+      - name: Policy validation
+        run: conftest test plan.json --policy policy/
 
-      - name: Destroy infrastructure
-        if: inputs.action == 'destroy'
-        run: terraform destroy -auto-approve
+      # Only apply after changes are pushed to main
+      - name: Terraform apply
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: terraform apply -input=false -auto-approve tfplan
 
+
+  # Separate job because approval applies to the whole job
+  destroy:
+    name: Terraform destroy
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    environment: terraform-destroy
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Terraform destroy
+        run: terraform destroy -input=false -auto-approve

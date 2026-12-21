@@ -36,7 +36,7 @@ module "kafka_topics" {
   kafka_api_secret = var.kafka_api_secret
 
   topics = {
-    "sandhya.payments.test" = {
+    "dev.payments.test" = {
       partitions   = 3
       retention_ms = "604800000"
     }

@@ -19,6 +19,7 @@ resource "confluent_role_binding" "payments_producer_write" {
   role_name = "DeveloperWrite"
 
   crn_pattern = "${confluent_kafka_cluster.standard.rbac_crn}/kafka=${confluent_kafka_cluster.standard.id}/topic=payments.*"
+  #crn_pattern = "${confluent_kafka_cluster.standard.rbac_crn}/kafka=${confluent_kafka_cluster.standard.id}/topic=*"
 }
 
 resource "confluent_role_binding" "payments_consumer_read" {

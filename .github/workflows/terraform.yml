@@ -96,7 +96,7 @@ jobs:
   # Separate job because approval applies to the whole job
   destroy:
     name: Terraform destroy
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     environment: terraform-destroy
